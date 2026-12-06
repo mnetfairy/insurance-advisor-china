@@ -1145,8 +1145,15 @@ def _structured_text_is_negative(text):
     s = "".join(ch for ch in s if not ch.isspace())
     if not s:
         return False
-    if any(tok in s for tok in _STRUCTURED_NEGATION_TOKENS):
-        return True
+    # ⚠⚠ 官方 SDI-4（2026-12-06 公开复扫 · 与 ai 库同源缺陷 · 双库口径对齐）：
+    #   **续保类表述 ≠ 治疗除外** —— 「不保证续保」里的「不保」**不得**当除外证据。
+    #   与自由文本侧 `_marker_is_renewal_phrase` **同一份 canonical 守卫**（不新增词表）。
+    for _tok in _STRUCTURED_NEGATION_TOKENS:
+        _start = s.find(_tok)
+        while _start != -1:
+            if not _marker_is_renewal_phrase(s, _start, _tok):
+                return True
+            _start = s.find(_tok, _start + 1)
     # ⚠ 通用模式（**与自由文本侧同一份** `_EXCL_PATTERNS` · 官方残余 AC
 #   一次性修法 C）→ 结构化侧与自由文本侧**永远**同口径：
 #   …
