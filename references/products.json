@@ -149096,7 +149096,8 @@
       "source_url": "https://fei.life/articles/medical-insurance-cancer-special-2026",
       "needs_human_review": false,
       "is_active": true,
-      "addedAt": "2026-12-07T20:42:48.924518+00:00"
+      "addedAt": "2026-12-07T20:42:48.924518+00:00",
+      "id": "gen-58b772b89f97"
     },
     {
       "name": "君龙小青龙6号",
@@ -149106,7 +149107,8 @@
       "source_url": "https://www.naibabao.com/wenda/25080.html",
       "needs_human_review": false,
       "is_active": true,
-      "addedAt": "2026-12-08T20:02:45.415688+00:00"
+      "addedAt": "2026-12-08T20:02:45.415688+00:00",
+      "id": "gen-f859e621d4ea"
     }
   ]
 }
