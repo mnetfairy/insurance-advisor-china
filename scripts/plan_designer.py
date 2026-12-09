@@ -27,6 +27,8 @@ import re
 import sys
 import unicodedata
 
+from product_catalog import load_product_catalog
+
 # 产品有效性判定（与 premium_calculator.py 同一口径）
 #
 # references/products.json 字段取值分布探查结论（2536 款）：
@@ -79,8 +81,7 @@ def _is_product_eligible(product, include_discontinued=False):
 def load_products(include_discontinued=False):
     """加载产品数据（默认已应用有效性过滤，排除已停售/重复/脏数据）。"""
     product_file = os.path.join(os.path.dirname(__file__), "../references/products.json")
-    with open(product_file, 'r', encoding='utf-8') as f:
-        data = json.load(f)
+    data = load_product_catalog(product_file)
     products = [p for p in data["products"]
                 if _is_product_eligible(p, include_discontinued=include_discontinued)]
     return products
