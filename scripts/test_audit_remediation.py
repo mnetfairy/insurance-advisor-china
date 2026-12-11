@@ -86,6 +86,19 @@ sys.path.insert(0, THIS_DIR)
 
 import plan_designer  # noqa: E402
 import premium_calculator  # noqa: E402
+# ── 运行时源码（合并）────────────────────────────────────────────────────
+# 🆕 2026-12-11：`_crx_ci_*` 簇已从 plan_designer.py 拆到 crx_ci_claims.py /
+#   crx_ci_scope.py（拆分超大运行时文件，让官方扫描器能**完整检查** plan_designer.py）。
+#   源码级断言改读**合并源码** —— 断言语义不变（代码仍在运行时里），
+#   只是不再绑定「必须写在 plan_designer.py 这一个文件里」。
+def _runtime_source(*parts):
+    chunks = []
+    for _name in ("plan_designer.py", "crx_ci_claims.py", "crx_ci_scope.py"):
+        _path = os.path.join(*parts, _name)
+        if os.path.isfile(_path):
+            with open(_path, "r", encoding="utf-8") as _stream:
+                chunks.append(_stream.read())
+    return "\n".join(chunks)
 
 PASS = "[PASS]"
 FAIL = "[FAIL]"
@@ -1033,7 +1046,7 @@ def test_f8_renewal_long_term_precedence():
     ok6 = (rdy(dict(base, coverage_period_parse_notes=["guaranteed_renewable_20年"])) == 20)
     check("仅数值标记仍返回 20（long_term 优先不影响纯数值场景）", ok6)
     # 源码级：long_term 扫描循环必须在数值扫描循环【之前】且【独立成环】
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     m = re.search(r"^def _renewal_duration_years\(.*?(?=^def |\Z)", src, re.DOTALL | re.MULTILINE)
     body = m.group(0) if m else ""
     i_lt = body.find("_RE_LONG_TERM_MARK.search")
@@ -1150,7 +1163,7 @@ def test_f10_features_coverage_claim_sync():
           allok and hit > 0, f"命中方案数 {hit}")
 
     # 源码级：出口必须调用 _sync_features_coverage_claims
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     ok2 = "_sync_features_coverage_claims(plan)" in src
     check("源码：_finalize_plan 出口调用 _sync_features_coverage_claims", ok2)
     ok3 = hasattr(plan_designer, "_sync_features_coverage_claims")
@@ -1269,7 +1282,7 @@ def test_f11_income_multiple_claim_sync():
     check("同步函数幂等（连续 3 次同步结果一致）", a1 == a2 == a3)
 
     # ---- ⑤ 源码级：出口必须调用新同步函数 ----
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     ok_src = "_sync_features_income_multiple_claims(plan, annual_income)" in src
     check("源码：_finalize_plan 出口调用 _sync_features_income_multiple_claims", ok_src)
     ok_has = hasattr(plan_designer, "_sync_features_income_multiple_claims")
@@ -1618,7 +1631,7 @@ def test_f13_treatment_negation_context():
     # ==================================================================
     # ② 源码级断言：不得再出现无条件 `kw in blob` 直接判定
     # ==================================================================
-    src = open(os.path.join(THIS_DIR, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(THIS_DIR)
     _fn_sig, body = _ast_fn_src(src, "_medical_treatment_claims")
     if body is None:
         check("F13.4 源码级：定位到 _medical_treatment_claims 函数体", False)
@@ -1723,7 +1736,7 @@ def test_f14_treatment_negation_scope():
     # ==================================================================
     # ② 源码级断言：不得把「作用域外」这一维改回去
     # ==================================================================
-    src = open(os.path.join(THIS_DIR, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(THIS_DIR)
 
     sig, aff_body = _ast_fn_src(src, "_has_affirmative")
     if aff_body is None:
@@ -1907,7 +1920,7 @@ def test_f15_whitespace_negation_scope():
     # ==================================================================
     # ② 源码级断言：不得把「空白是语义边界」改回去
     # ==================================================================
-    src = open(os.path.join(THIS_DIR, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(THIS_DIR)
 
     brk_m = re.search(r'_CLAUSE_BREAKS\s*=\s*"(?P<body>[^"]*)"', src)
     if brk_m is None:
@@ -2133,7 +2146,7 @@ def test_f16_mixed_negation_authorization(pd=None):
     # ② 源码级断言：不得把「owner / all_scopes」改回去
     # ==================================================================
     here = os.path.dirname(os.path.abspath(__file__))
-    src = open(os.path.join(here, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(here)
 
     i8 = src.find("# ⑧")
     seg8 = src[i8:i8 + 3200] if i8 != -1 else ""
@@ -2358,7 +2371,7 @@ def test_f17_residual_f_structured_authority(pd=None):
     # ③ 源码级断言（防改回）
     # ==================================================================
     here = os.path.dirname(os.path.abspath(__file__))
-    src = open(os.path.join(here, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(here)
     flat = re.sub(r"\s+", " ", src)
 
     check("F17.3 源码级：_normalize_treatment_identifier 已定义（规范化标识匹配）",
@@ -2557,7 +2570,7 @@ def test_f18_residual_g_conflicting_decision_keys(pd=None):
     # ⑤ 源码级断言（防改回）
     # ==================================================================
     here = os.path.dirname(os.path.abspath(__file__))
-    src = open(os.path.join(here, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(here)
 
     check("F18.7 源码级：_structured_decision_state 已定义（标量决定状态判定）",
           "def _structured_decision_state(" in src)
@@ -2787,7 +2800,7 @@ def test_f19_residual_h_exclusion_and_reimbursement(pd=None):
     # ⑥ F19.6 源码级断言（防改回）
     # ==================================================================
     here = os.path.dirname(os.path.abspath(__file__))
-    src = open(os.path.join(here, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(here)
 
     # 否定词表：必须含「不可报销」「不可支付」「不可赔付」（post-treatment negation）
     i = src.find("_NEG_MARKERS_BOTH = (")
@@ -3049,7 +3062,7 @@ def test_f20_residual_i_bare_string_identifier(pd=None):
     # ⑦ F20.7 源码级断言（防改回）
     # ==================================================================
     here = os.path.dirname(os.path.abspath(__file__))
-    src = open(os.path.join(here, "plan_designer.py"), encoding="utf-8").read()
+    src = _runtime_source(here)
 
     check("F20.7 源码级：裸字符串状态判定函数已定义"
           "（授权与压制共用的唯一 schema）",
@@ -3271,8 +3284,7 @@ def test_f21_residual_j_post_treatment_negation(pd=None):
     # ==================================================================
     # ⑦ F21.7 源码级断言（防改回）
     # ==================================================================
-    src = open(os.path.join(os.path.dirname(__file__), "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.dirname(__file__))
     check("F21.7 源码级：复合除外短语判定已定义",
           "def _compound_exclusion_span(" in src)
     check("F21.7 源码级：post-treatment 回溯绑定已定义",
@@ -3422,8 +3434,7 @@ def test_f22_residual_k_uncertainty_guard(pd=None):
     # ==================================================================
     # ⑥ F22.6 源码级断言（防改回）
     # ==================================================================
-    src = open(os.path.join(os.path.dirname(__file__), "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.dirname(__file__))
     check("F22.6 源码级：不确定判定函数已定义",
           "def _has_uncertainty(" in src)
     check("F22.6 源码级：记录级不确定证据判定已定义",
@@ -3619,8 +3630,7 @@ def test_f23_residual_lmn_conditions_and_structured_authority(pd=None):
     # ==================================================================
     # ⑤ F23.5 源码级断言（防改回）
     # ==================================================================
-    src = open(os.path.join(os.path.dirname(__file__), "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.dirname(__file__))
     check("F23.5 源码级：适用条件词表已定义", "_CONDITION_MARKERS" in src)
     check("F23.5 源码级：适用条件判定函数已定义", "def _has_condition(" in src)
     check("F23.5 源码级：记录级条件词表已定义",
@@ -3847,8 +3857,7 @@ def test_f24_residual_n2_bidirectional_exclusion(pd=None):
     # ==================================================================
     # ⑦ 源码级断言（防改回）
     # ==================================================================
-    src = open(os.path.join(os.path.dirname(__file__), "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.dirname(__file__))
     check("F24.7 源码级：统一除外标记集合已定义",
           "_CRX_EXCLUSION_MARKERS" in src)
     check("F24.7 源码级：head / tail 必须共用同一套标记集合",
@@ -4026,8 +4035,7 @@ def test_f25_residual_o_disease_count_record_gate(pd=None):
         check(f"F25.8 病种数专属除外判定「{name}」",
               got is expect, f"实际 {got!r} 期望 {expect!r}")
     # ⑧-b 复用既有判定会把「轻症除外」误当成「病种数除外」→ 源码级禁止
-    src = open(os.path.join(os.path.dirname(__file__), "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.dirname(__file__))
     check("F25.8 源码级：不得用既有 _crx_clause_excludes_subject 判病种数除外",
           '_crx_clause_excludes_subject(clause, "120种重疾")' not in src)
     check("F25.8 源码级：病种数专属判定必须接入记录级闸门",
@@ -4455,8 +4463,7 @@ def test_f26_residual_pq_subject_and_category_exclusion(pd=None):
     # ==================================================================
     # ⑪ F26.11 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(os.path.dirname(__file__), "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.dirname(__file__))
     check("F26.11 源码级：subject 自身宾语尾巴常量已定义",
           "_CRX_SUBJECT_OWN_TAILS" in src)
     check("F26.11 源码级：subject span 归一化函数已定义",
@@ -4743,8 +4750,7 @@ def test_f27_residual_r_shared_coverage_state(pd=None):
     # ==================================================================
     # ⑨ F27.9 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(os.path.dirname(__file__), "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.dirname(__file__))
     check("F27.9 源码级：主体自身给付措辞豁免表已定义",
           "_CRX_SUBJECT_OWN_PAYMENT_CUES" in src)
     check("F27.9 源码级：主体自身给付措辞剔除函数已定义",
@@ -5030,8 +5036,7 @@ def test_f28_residual_s_shared_mild_state(pd=None):
     # ==================================================================
     # ⑧ F28.8 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     check("F28.8 源码级：记录级轻症覆盖状态已实现", "def _crx_record_mild_state(" in src)
     check("F28.8 源码级：轻症未确认限制文案函数已实现",
           "def _crx_mild_unverified_limitation(" in src)
@@ -5287,8 +5292,7 @@ def test_f29_residual_p_generic_cue_distinct_object(pd=None):
     # ==================================================================
     # ⑤ F29.5 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     check("F29.5 源码级：Tier A 确凿对象线索表已定义",
           "_CRX_DISTINCT_OBJECT_CUES" in src)
     check("F29.5 源码级：Tier B 泛用词线索表已定义",
@@ -5569,8 +5573,7 @@ def test_f30_residual_t_local_binding(pd=None):
     # ==================================================================
     # ⑥ F30.6 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     check("F30.6 源码级：除外标记表必须含「责任免除」（T-1）",
           '"责任免除", "除外"' in src or '"除外", "责任免除"' in src)
     check("F30.6 源码级：后置型除外标记表已定义（T-2）",
@@ -5762,8 +5765,7 @@ def test_f31_residual_t_same_family_binding(pd=None):
     # ==================================================================
     # ⑤ F31.5 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     check("F31.5 源码级：同家族 cue 表已定义",
           "_CRX_SAME_FAMILY_CUES" in src)
     check("F31.5 源码级：同家族 cue 表必须含「重疾」「重大疾病」「中症」",
@@ -6063,8 +6065,7 @@ def test_f32_residual_uv_backward_binding(pd=None):
     # ==================================================================
     # ⑧ F32.8 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     check("F32.8 源码级：后向绑定标记表已定义",
           "_CRX_BACKWARD_BINDING_MARKERS" in src)
     check("F32.8 源码级：后向绑定标记表必须含「除外」「责任免除」「不予给付」「不予赔付」",
@@ -6414,8 +6415,7 @@ def test_f33_residual_wxy_shared_vocabulary_and_scope(pd=None):
     # ==================================================================
     # ⑧ F33.8 源码级防改回断言
     # ==================================================================
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     check("F33.8 源码级：共享「不予给付」词表必须存在",
           "_SHARED_NONPAYMENT_NEGATIONS = (" in src)
     _shared_block = src.split("_SHARED_NONPAYMENT_NEGATIONS = (")[1].split(")")[0]
@@ -6542,8 +6542,7 @@ def test_f34_residual_zab_shared_exclusion_vocab(pd=None):
     # ==================================================================
     # ① F34.1 源码级：共享归一化除外词表必须存在，三条路径必须**引用**它
     # ==================================================================
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
     check("F34.1 源码级：共享归一化除外词表必须存在",
           "_SHARED_EXCLUSION_VOCAB = (" in src)
     check("F34.1 源码级：共享词表必须分三组派生",
@@ -6717,8 +6716,7 @@ def test_f35_residual_ac_structured_scope_exclusion(pd=None):
           "（结构化除外校验 · 单一事实源 · 超集不变量 · 通用模式）")
     PD = plan_designer if pd is None else pd
 
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
 
     # ==================================================================
     # ① F35.1 源码级：单一事实源存在 + 结构化侧**引用**它（防改回）
@@ -6901,8 +6899,7 @@ def test_f36_residual_ad_shared_scope_vocab(pd=None):
     else:
         PD = pd
 
-    src = open(os.path.join(SKILL_DIR, "scripts", "plan_designer.py"),
-               "r", encoding="utf-8").read()
+    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
 
     # ==================================================================
     # ① F36.1 源码级：两条 CRX 路径必须**引用**共享语义族 + 消费 `_EXCL_PATTERNS`

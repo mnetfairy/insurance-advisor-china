@@ -218,9 +218,24 @@ def test_identifier_boundary_is_preserved():
 # ==================================================================
 # ⑥ 源码级守卫：前缀剥离必须**真的**接在「规范化之前」的那一步
 # ==================================================================
+def _runtime_source():
+    """**运行时源码（合并）** —— plan_designer.py + crx_ci_claims.py + crx_ci_scope.py
+
+    🆕 2026-12-11：`_crx_ci_*` 簇拆到独立模块后，源码级断言不能再只读
+    plan_designer.py 一个文件（`_crx_ci_structured_coverage_state` 等已搬家）→
+    改为读**整个运行时**的合并源码：断言语义不变（代码仍在运行时里），
+    只是不再绑定「必须写在 plan_designer.py 这一个文件里」。
+    """
+    chunks = []
+    for _name in ("plan_designer.py", "crx_ci_claims.py", "crx_ci_scope.py"):
+        _path = os.path.join(SCRIPT_DIR, _name)
+        if os.path.isfile(_path):
+            with open(_path, "r", encoding="utf-8") as _stream:
+                chunks.append(_stream.read())
+    return "\n".join(chunks)
+
 def test_source_uses_leading_negation_strip_before_normalize():
-    with open(PLAN_DESIGNER, "r", encoding="utf-8") as f:
-        src = f.read()
+    src = _runtime_source()
     assert _fn_calls(src, "_structured_bare_string_state",
                       "_strip_leading_negation"), (
         "源码级：`_structured_bare_string_state` 未调用前缀否定剥离")
