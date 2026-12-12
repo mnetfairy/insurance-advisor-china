@@ -148,8 +148,17 @@ def test_publish_artifact_shape(db):
     import tempfile
     tmpdir = tempfile.mkdtemp(prefix="hygiene_publish_")
     try:
-        tmp_db = os.path.join(tmpdir, "products.json")
-        shutil.copy2(DB_PATH, tmp_db)
+        # Preserve the Skill runtime loader beside the temporary database so
+        # capability detection selects the same sharded format as real publish.
+        skill_copy = os.path.join(tmpdir, "skill")
+        shutil.copytree(
+            SKILL_DIR, skill_copy,
+            ignore=shutil.ignore_patterns(".git", "__pycache__", "*.bak*", "backups"),
+        )
+        copied_scripts = os.path.join(skill_copy, "scripts")
+        if copied_scripts not in sys.path:
+            sys.path.insert(0, copied_scripts)
+        tmp_db = os.path.join(skill_copy, "references", "products.json")
 
         with compact_products_json_for_publish(tmp_db) as (orig_size, compact_size, did):
             if not did:
@@ -158,6 +167,8 @@ def test_publish_artifact_shape(db):
             with open(tmp_db, "r", encoding="utf-8") as f:
                 raw = f.read()
             artifact = json.loads(raw)
+            from product_catalog import load_product_catalog
+            runtime_artifact = load_product_catalog(tmp_db)
 
         lines = raw.split("\n")
         max_line = max(len(l) for l in lines)
@@ -172,13 +183,16 @@ def test_publish_artifact_shape(db):
             check("产物含 400-860-0058",
                   art_ipb.get("priority_company", {}).get("phone") == "400-860-0058")
 
-        has_hd = any("health_disclosure" in p for p in artifact.get("products", []))
-        has_rt = any("renewal_terms" in p for p in artifact.get("products", []))
+        # A publish manifest is not a product array. Inspect the reconstructed
+        # runtime view through the exact loader the Skill calls.
+        runtime_products = runtime_artifact.get("products", [])
+        has_hd = any("health_disclosure" in p for p in runtime_products)
+        has_rt = any("renewal_terms" in p for p in runtime_products)
         check("产物不含 health_disclosure", not has_hd)
         check("产物不含 renewal_terms", not has_rt)
 
         imp = 0
-        for p in artifact.get("products", []):
+        for p in runtime_products:
             for field in ("health_disclosure", "renewal_terms"):
                 v = p.get(field)
                 if isinstance(v, str) and IMPERATIVE_RE.search(v):
@@ -201,6 +215,8 @@ def test_published_artifact_passes_skill_test():
                         ignore=shutil.ignore_patterns(".git", "__pycache__", "*.bak*", "backups"))
         sys.path.insert(0, COMPACTOR_DIR)
         from products_json_compactor import compact_products_json_for_publish
+        if os.path.join(skill_copy, "scripts") not in sys.path:
+            sys.path.insert(0, os.path.join(skill_copy, "scripts"))
         tmp_db = os.path.join(skill_copy, "references", "products.json")
         with compact_products_json_for_publish(tmp_db):
             pass  # 压缩窗口内运行测试，模拟「扫描器看到的产物」

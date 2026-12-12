@@ -5050,7 +5050,7 @@ def test_f28_residual_s_shared_mild_state(pd=None):
           '_crx_record_mild_state(product)["unverified"]' in src)
     check("F28.8 源码级：两个 plan builder 都必须传导共享状态的 limitation",
           src.count('_crx_ci_claim_state(crx_product).get("limitation")') == 2,
-          f"命中 {src.count('_crx_ci_claim_state(crx_product).get("limitation")')} 次")
+          "命中 %d 次" % src.count('_crx_ci_claim_state(crx_product).get("limitation")'))
     check("F28.8 源码级：不得回退到只挂类别级限制",
           "_crx_lim = _crx_ci_category_limitation(crx_product)" not in src)
     return True
