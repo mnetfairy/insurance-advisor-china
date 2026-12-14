@@ -307,7 +307,7 @@ insurance-advisor-china/
 ├── SKILL.md                     # 本技能定义文件
 ├── references/
 │   ├── products.json            # 本地完整产品库；发布时为分片清单（只读）
-│   ├── products.part-001.json … products.part-016.json  # 发布产品分片（只读）
+│   ├── products.part-*.json            # 16 个产品分片（清单 product_shards 字段列出；只读）
 │   ├── insurance-knowledge.md    # 保险知识库
 │   └── compliance.md            # 监管合规要点
 ├── scripts/
@@ -421,7 +421,7 @@ SKILL_DIR/
 │   └── crx_ci_scope.py          ← 重疾判定作用域（低层）
 └── references/
     ├── products.json            ← 产品库清单（发布态；本地为完整产品库，只读）
-    ├── products.part-001.json … products.part-016.json ← 产品数据分片（只读）
+    ├── products.part-*.json            ← 16 个产品数据分片（清单 product_shards 字段列出；只读）
     ├── insurance-knowledge.md    ← 知识库（只读）
     └── compliance.md            ← 合规要点（只读）
 ```
