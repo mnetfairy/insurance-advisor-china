@@ -1152,6 +1152,39 @@ _STRUCTURED_ITEM_ID_KEYS = ("treatment", "treatment_name", "treatment_id",
 # 结构化字段里**承保决定**的键名 —— 必须是显式布尔 True 才算肯定授权
 _STRUCTURED_DECISION_KEYS = ("covered", "is_covered")
 
+# ── 官方 SDI-4 复扫（v2.4.90 / skillspector 2.13.7）remediation 原文 ──
+#   "Define and enforce a typed schema with explicit supported values for
+#    payment_status and equivalent decision-bearing fields. Classify any
+#    present but unknown, malformed, or contradictory status as ambiguous
+#    or contradictory."
+#   finding 原文："Uninterpretable structured payment statuses can still
+#    authorize treatment-coverage claims."
+# ⇒ **封闭类型词表**（fail-closed）：decision-bearing 的给付状态字段只能取
+#   **显式枚举**的受支持值；任何「存在但未知 / 畸形 / 空」的取值一律判
+#   **ambiguous**（压制肯定性承保证言）。
+#   ⚠ 旧实现只靠「否定词 / 不确定词」marker **反向**兜底 → 未知取值会被
+#     误判为 affirmative → 正是本次扫描器点名的根因。
+_STRUCTURED_STATUS_FIELDS = ("payment_status", "payment_state", "paymentstate")
+_PAYMENT_STATUS_SUPPORTED_VALUES = frozenset({
+    # ✅ 明确可解释的**肯定性**给付状态（可授权承保证言）
+    "已承保", "承保中", "已生效", "生效中", "保障中", "有效",
+    "给付", "正常给付", "已给付", "给付中", "部分给付",
+    # ✅ 续保类表述（**不是**治疗除外）——官方 2026-12-06 公开复扫 SDI-4：
+    #   「不保证续保」是**可解释**的续保声明，既不得当治疗除外压制，
+    #   也不是给付状态 ⇒ 属**受支持取值**（既不授权、也不压制）。
+    "不保证续保", "续保不保证",
+})
+# ⚠ 官方 AC 回归：「无关字段（等待期）不破坏肯定授权」⇒ 字段值**不表达给付状态**
+#   时不得影响承保判定 → 单独归为 "not-a-status"（与受支持取值严格区分）。
+_STRUCTURED_STATUS_UNKNOWN_TOKENS = (
+    "待定", "未定", "待核", "未知", "不明", "视情况", "以核保", "另行",
+    "tbd", "unknown", "pending", "n/a", "?", "？",
+)
+# 表达**给付 / 承保 / 赔付**语义、但不在受支持取值表内的 → 不可解释（fail-closed）。
+_STRUCTURED_STATUS_DECISION_TOKENS = (
+    "给付", "承保", "赔付", "理赔", "责任", "生效", "失效", "终止", "保障",
+)
+
 # ⚠ 官方 SDI-4 残余 M（2026-11-18 线上复扫 · ai-insurance-advisor v2.4.21 ·
 #   L1617-1629 · Excessive Agency · MEDIUM）remediation 原文：
 #     …
@@ -1395,6 +1428,68 @@ def _structured_contains_uncertainty(mapping):
     return _structured_subtree_has_text(mapping, _structured_text_is_uncertain)
 
 
+def _structured_status_is_interpretable(node, _depth=0):
+    """结构化条目里**所有**给付状态字段的取值都**可解释**才算可解释。
+
+    ⚠ 官方 SDI-4 复扫（v2.4.90）remediation 原文：
+      "Define and enforce a typed schema with explicit supported values for
+       payment_status and equivalent decision-bearing fields. Classify any
+       present but unknown, malformed, or contradictory status as ambiguous
+       or contradictory."
+
+    ⇒ **封闭白名单**（fail-closed）：取值不在受支持集合内 → **不可解释**
+      → 上游判 **ambiguous**（压制肯定性承保证言），**不得**判 affirmative。
+    ⇒ 否定性取值（"不予给付" 等）由 `_structured_contains_negation` 先命中
+      → 判 **contradictory**（主动压制），口径不变。
+    """
+    if _depth > 6:
+        return True
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str) and key.strip().casefold() in _STRUCTURED_STATUS_FIELDS:
+                if _structured_status_class(value) == "unknown":
+                    return False
+            if not _structured_status_is_interpretable(value, _depth + 1):
+                return False
+        return True
+    if isinstance(node, list):
+        return all(_structured_status_is_interpretable(item, _depth + 1)
+                   for item in node)
+    return True
+
+
+def _structured_status_class(value):
+    """给付状态取值的三分类
+    → "supported"（受支持类型词表内）
+    → "unknown"（未知 / 畸形 / 待定 / 表达给付语义但未受支持）
+    → "not-a-status"（该字段值**根本不表达给付状态**，如「等待期30天」）
+
+    ⚠ 官方 SDI-4 复扫（v2.4.90）remediation 原文：
+      "Define and enforce a typed schema with explicit supported values for
+       payment_status and equivalent decision-bearing fields. Classify any
+       present but unknown, malformed, or contradictory status as ambiguous
+       or contradictory."
+
+    ⇒ **封闭类型词表**（fail-closed）：
+      · supported    → 可解释，按原口径参与判定
+      · unknown      → **不可解释** → 上游判 ambiguous（压制肯定性承保证言）
+      · not-a-status → 不得影响承保判定（官方 AC 回归：无关字段不破坏肯定授权）
+    """
+    if not isinstance(value, str):
+        return "unknown"              # 非字符串 → 畸形 → 不可解释
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    normalized = "".join(ch for ch in normalized if not ch.isspace())
+    if not normalized:
+        return "unknown"              # 空 → 不可解释
+    if normalized in _PAYMENT_STATUS_SUPPORTED_VALUES:
+        return "supported"
+    if any(token in normalized for token in _STRUCTURED_STATUS_UNKNOWN_TOKENS):
+        return "unknown"              # 待定 / TBD / 以核保为准 …
+    if any(token in normalized for token in _STRUCTURED_STATUS_DECISION_TOKENS):
+        return "unknown"              # 表达给付语义但不在受支持表内
+    return "not-a-status"
+
+
 def _structured_value_state(value):
     """结构化字段里单个值的**承保决定**状态
     → "affirmative" / "negative" / "ambiguous" / "contradictory"
@@ -1451,6 +1546,10 @@ def _structured_value_state(value):
 #   ⚠ 用 ambiguous 而非 contradictory：ambiguous **不可**被
 #     …
             if _structured_contains_uncertainty(value):
+                return "ambiguous"
+            # ⚠ 官方 SDI-4 复扫（v2.4.90）：**不可解释**的给付状态
+            #   （未知 / 畸形 / 空）不得授权 → **ambiguous**（压制）。
+            if not _structured_status_is_interpretable(value):
                 return "ambiguous"
             return "affirmative"
         if state == "negative":
