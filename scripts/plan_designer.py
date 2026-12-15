@@ -1185,6 +1185,53 @@ _STRUCTURED_STATUS_DECISION_TOKENS = (
     "给付", "承保", "赔付", "理赔", "责任", "生效", "失效", "终止", "保障",
 )
 
+# ── 官方 SDI-4（china v2.4.92 · scripts/plan_designer.py L1484-1490）结构级修法 ──
+#
+# finding 原文：
+#   "Unknown payment statuses can authorize coverage claims despite the
+#    documented fail-closed policy."
+# explanation 原文：
+#   'an unlisted value such as payment_status="approved" matches neither token
+#    list and returns "not-a-status" ... allowing an entry with covered=True to
+#    remain affirmative'
+# remediation 原文：
+#   "For recognized payment-status keys, classify every value outside the
+#    explicit supported enumeration as unknown or otherwise non-authorizing.
+#    Preserve the exemption for unrelated information by identifying genuinely
+#    unrelated fields rather than treating arbitrary values in payment-status
+#    fields as irrelevant, and add a regression test showing that an unlisted
+#    status suppresses coverage claims."
+#
+# ⇒ ① 识别到的**给付状态字段**：取值必须落在**显式枚举**内；枚举外的**任何**取值
+#      （"approved" / "paid" / "PAID" / "" / 数字 / 任意字符串 …）一律 **unknown**
+#      → 上游判 **ambiguous** → **压制**肯定性承保证言。
+#      旧的「取值不像状态 ⇒ 无关（not-a-status）」**宽泛豁免已删除** —— 官方 finding
+#      的根因就在那里（词表启发式 ⇒ 枚举外的任意字符串都能逃逸）。
+# ⇒ ② 「与支付状态无关的信息」豁免收敛为**结构级**两种：
+#      · **单独识别的元数据字段**（下列清单）：字段名本身就不是给付状态字段 →
+#        其取值不参与承保判定；
+#      · **显式校验过的非状态值**（下列封闭形态）：取值经显式校验确认**不表达**
+#        给付状态（纯时长 / 纯日期）。
+#
+# ⚠ 纪律（SDI-4 同 issueId 已复发多轮 ⇒ 改结构、禁词表补丁）：
+#   本处**不再**新增任何「未知词 / 决定词」表项来打补丁；
+#   枚举外的取值一律走 §① 的 unknown 通道。
+_STRUCTURED_STATUS_METADATA_FIELDS = frozenset({
+    "payment_status_note",
+    "payment_status_desc",
+    "payment_status_description",
+    "payment_note",
+    "status_note",
+    "status_desc",
+    "waiting_period",
+})
+# 显式校验过的非状态值：**封闭**形态（纯时长 / 纯日期）—— 只认完全匹配的取值。
+_PAYMENT_STATUS_NON_STATUS_VALUE_PATTERNS = (
+    re.compile(r"^\d+(?:\.\d+)?(?:天|日|个月|月|年|周岁|岁)$"),
+    re.compile(r"^\d{4}-\d{1,2}-\d{1,2}$"),
+)
+
+
 # ⚠ 官方 SDI-4 残余 M（2026-11-18 线上复扫 · ai-insurance-advisor v2.4.21 ·
 #   L1617-1629 · Excessive Agency · MEDIUM）remediation 原文：
 #     …
@@ -1447,8 +1494,13 @@ def _structured_status_is_interpretable(node, _depth=0):
     if isinstance(node, dict):
         for key, value in node.items():
             if isinstance(key, str) and key.strip().casefold() in _STRUCTURED_STATUS_FIELDS:
-                if _structured_status_class(value) == "unknown":
+                if _structured_status_class(value, field_name=key) != "supported":
                     return False
+            elif isinstance(key, str) and _is_structured_status_metadata_field(key):
+                # **单独识别的元数据字段** → 取值与给付状态无关 → 豁免
+                #   （官方 remediation：豁免只允许「单独识别的元数据字段」
+                #     或「显式校验过的非状态值」）
+                continue
             if not _structured_status_is_interpretable(value, _depth + 1):
                 return False
         return True
@@ -1458,7 +1510,7 @@ def _structured_status_is_interpretable(node, _depth=0):
     return True
 
 
-def _structured_status_class(value):
+def _structured_status_class(value, field_name=None):
     """给付状态取值的三分类
     → "supported"（受支持类型词表内）
     → "unknown"（未知 / 畸形 / 待定 / 表达给付语义但未受支持）
@@ -1470,10 +1522,24 @@ def _structured_status_class(value):
        present but unknown, malformed, or contradictory status as ambiguous
        or contradictory."
 
+    ⚠ 官方 SDI-4 复扫（china v2.4.92 · L1484-1490）remediation 原文：
+    "For recognized payment-status keys, classify every value outside the
+     explicit supported enumeration as unknown or otherwise non-authorizing.
+     Preserve the exemption for unrelated information by identifying genuinely
+     unrelated fields rather than treating arbitrary values in payment-status
+     fields as irrelevant."
+
     ⇒ **封闭类型词表**（fail-closed）：
       · supported    → 可解释，按原口径参与判定
       · unknown      → **不可解释** → 上游判 ambiguous（压制肯定性承保证言）
       · not-a-status → 不得影响承保判定（官方 AC 回归：无关字段不破坏肯定授权）
+       —— 但**只**允许两种来源：**单独识别的元数据字段** 或
+         **显式校验过的非状态值**（见下方 §②）；
+         给付状态字段的枚举外取值**不再**能拿到 not-a-status。
+
+    Args:
+        value: 字段取值。
+        field_name: 字段名（可选）—— 用于识别「单独识别的元数据字段」。
     """
     if not isinstance(value, str):
         return "unknown"              # 非字符串 → 畸形 → 不可解释
@@ -1487,7 +1553,41 @@ def _structured_status_class(value):
         return "unknown"              # 待定 / TBD / 以核保为准 …
     if any(token in normalized for token in _STRUCTURED_STATUS_DECISION_TOKENS):
         return "unknown"              # 表达给付语义但不在受支持表内
-    return "not-a-status"
+    # ⚠ 官方 SDI-4（china v2.4.92 · L1484-1490）根因就在这一行：
+    #   旧实现把「两个词表都没命中」的**任意字符串**判成 not-a-status（= 无关信息）
+    #   → 枚举外的未知状态（如 payment_status="approved"）**逃逸** → 仍然授权
+    #   治疗责任宣称（官方 finding：Unknown payment statuses can authorize
+    #   coverage claims despite the documented fail-closed policy）。
+    # ⇒ 结构级修法：**识别到的给付状态字段，枚举外一律 unknown**（fail-closed）；
+    #   「与支付状态无关的信息」豁免只剩「单独识别的元数据字段」或
+    #   「显式校验过的非状态值」两种（官方 remediation 原文）。
+    if field_name is not None and _is_structured_status_metadata_field(field_name):
+        # ① 单独识别的元数据字段 + ② 显式校验过的非状态值 → not-a-status
+        if _is_explicit_non_status_value(normalized):
+            return "not-a-status"
+        return "unknown"
+    return "unknown"
+
+
+def _is_structured_status_metadata_field(field_name):
+    """字段名是否是**单独识别的元数据字段**（与给付状态无关 → 豁免）。"""
+    if not isinstance(field_name, str):
+        return False
+    return field_name.strip().casefold() in _STRUCTURED_STATUS_METADATA_FIELDS
+
+
+def _is_explicit_non_status_value(normalized):
+    """显式校验：取值**不表达给付状态**（纯时长 / 纯日期）→ True。
+
+    ⚠ **封闭**判定：只有完全符合下列形态才算「与给付状态无关」；
+    #   其它任何字符串都**不**豁免（fail-closed）。
+    """
+    if not normalized:
+        return False
+    return any(
+        pattern.match(normalized)
+        for pattern in _PAYMENT_STATUS_NON_STATUS_VALUE_PATTERNS
+    )
 
 
 def _structured_value_state(value):

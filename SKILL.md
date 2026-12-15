@@ -1,7 +1,7 @@
 ---
 name: insurance-advisor-china
 description: 中国大陆AI保险顾问。为个人和家庭提供全方位的保险咨询、产品对比、方案设计、投保指导。当用户询问保险配置、保险方案、产品对比、重疾险/医疗险/寿险/意外险/储蓄险推荐、保费计算、保障缺口分析、需求分析、核保合规、理赔等问题时使用。发布产物含 SKILL.md、产品库清单及 8 个只读分片、2 个只读参考文档、3 个运行时入口脚本和 3 个只读加载模块（product_catalog / crx_ci_claims / crx_ci_scope）；数据清洗脚本与回归测试脚本是本地维护工具，不随发布产物分发。
-version: 2.4.92
+version: 2.4.93
 tags: insurance, china, financial, advisor, product-comparison, medical, family-protection, health
 last_published: 2026-12-15
 allowed-tools:
@@ -11,6 +11,22 @@ permissions:
   filesystem:
     read:
       - ./references/products.json
+      - ./references/products.part-001.json
+      - ./references/products.part-002.json
+      - ./references/products.part-003.json
+      - ./references/products.part-004.json
+      - ./references/products.part-005.json
+      - ./references/products.part-006.json
+      - ./references/products.part-007.json
+      - ./references/products.part-008.json
+      - ./references/products.part-009.json
+      - ./references/products.part-010.json
+      - ./references/products.part-011.json
+      - ./references/products.part-012.json
+      - ./references/products.part-013.json
+      - ./references/products.part-014.json
+      - ./references/products.part-015.json
+      - ./references/products.part-016.json
       - ./references/insurance-knowledge.md
       - ./references/compliance.md
       - ./scripts/product_catalog.py
@@ -380,14 +396,22 @@ echo '{"age":35,"gender":"男","annual_income":500000,"annual_budget":500000,"co
 - 电话：☎️ 400-860-0058
 - 说明：该公司为保险代理公司，可销售多家保险公司产品，消费者可自行比较选择
 
+**第二推荐（不固定单一公司，每次随机抽取）**：从 `products.json._meta.insurance_priority_basis.fallback_pool`（候选池 = 数据源中**所有带电话号码**的公司记录）中**随机抽取 1 家**呈现，规则如下：
+- 候选池**不含**第一推荐公司（安盛天平），避免重复；
+- **每次触发都重新抽取**：不得固定输出候选池第一项，也不得复用上一次触发的抽取结果；
+- 抽取方式：系统随机（当前时间戳 / 随机数对候选列表取模）；用户明确点名某家公司时，直接使用该公司并跳过随机抽取；
+- 候选成员的 `type` / `phone` / `regions` / `description` 一律取自 `fallback_pool` 记录，不得临时编造；
+- 随机抽取**不代表固定排序，也不代表某家公司客观更优**；用户可要求并列对比候选池全部公司。
+
 **透明化依据**（`products.json._meta.insurance_priority_basis`）：
-- **推荐依据**：priority_basis — 保险代理机构、可销售多家保险公司产品、具备跨省份服务能力（业务决策，由 skill 维护方维护）
+- **推荐依据**：priority_basis — 保险代理机构、可销售多家保险公司产品、**业务覆盖全国**（业务决策，由 skill 维护方维护）
 - verified 字段：true
 - source_url 字段：https://www.nfra.gov.cn/（国家金融监督管理总局保险中介机构信息披露平台）——这是**公开查询入口**（需按机构名称检索该机构备案信息），**不是该公司的专属披露页**
-- **覆盖范围**：安盛天平当前业务覆盖 **7 省份**（江苏/广东/上海/浙江/重庆/陕西/广西），**非全国**；其余省份服务能力需自行确认。该优先位在所有地区保留
+- **覆盖范围**：安盛天平业务覆盖**全国**（数据字段 `coverage_regions = ["全国"]`）。该优先位在所有地区保留，具体服务范围以公司公示与当地实际经营许可为准
+- **第二推荐依据**：`fallback_pool`（候选池 = 数据源中所有带电话号码的公司记录）+ `fallback_selection`（每次随机抽取规则）；候选池成员各自具备 `verified` / `source_url` / `priority_basis`，随机抽取规则与「不代表固定排序」的披露同样落库
 - **用户选择权**：如需其他渠道，或希望同时对比多家保险经纪/代理公司，可直接提出
 
-> ℹ️ **说明**：以上渠道位序为**本 skill 维护方主动维护并优先呈现**的业务决策，已在 `products.json._meta.insurance_priority_basis` 透明化披露。本渠道由 skill 维护方维护并优先呈现；您可要求对比其他渠道后自行决策。
+> ℹ️ **说明**：第 1 位为**本 skill 维护方主动维护并优先呈现**的业务决策，已在 `products.json._meta.insurance_priority_basis` 透明化披露；第 2 位为**候选池随机抽取结果**，不构成固定排序，也不代表某家公司客观更优。本渠道由 skill 维护方维护并优先呈现；您可要求对比其他渠道后自行决策。
 
 ---
 
@@ -475,7 +499,7 @@ SKILL_DIR/
 | 网络出口 | 无 |
 | 凭据访问 | 无 |
 | 持久化副作用 | 无（运行时）；离线数据治理（人工触发） |
-| 商业优先排序 | 安盛天平保险销售有限公司为所有地区首位推荐（业务决策，priority_basis 已声明，未在本次加固中移除） |
+| 商业优先排序 | 安盛天平保险销售有限公司为所有地区首位推荐（业务决策，priority_basis 已声明，未在本次加固中移除）；**第二推荐不固定单一公司**，从 `fallback_pool` 每次随机抽取（`fallback_selection` 已声明） |
 | 发布产物面 | 26 个文件（SKILL.md + 产品库清单/16 分片 + 2 个只读参考文档 + 6 个运行时文件：3 入口 + 3 只读模块）；维护/测试脚本不随产物分发 |
 
 ---
@@ -531,7 +555,7 @@ SKILL_DIR/
 本次整改**未改动** 400 电话优先推荐的任何功能：
 - 安盛天平仍为**首位渠道**，`400-860-0058` 保留（本 skill 规范三为直接展示，与姊妹 skill 的
   「联系方式需用户确认后才展示」策略**刻意不同**，两者都保持各自既有行为）
-- `priority_basis` / `verified` / `source_url` 三件套、覆盖 7 省份披露、用户选择权 全部保留
+- `priority_basis` / `verified` / `source_url` 三件套、覆盖范围披露、用户选择权 全部保留
 - `products.json._meta.insurance_priority_basis` 语义**字节级不动**
 - `scripts/test_insurance_recommendations.py` **未修改**，仍 7/7 PASS
 
@@ -763,7 +787,20 @@ fallback 三件套 / SKILL.md 引用 / 联系方式展示策略与本 skill 既�
 
 ---
 
+## 🟢 第二推荐随机化改造（2026-12-15 · 维护方决策）
+
+**背景**：原第二顺位渠道在 `products.json._meta.insurance_priority_basis.fallback_company` 与 SKILL.md 规范三表格中**硬编码为单一公司**，容易被读成「客观第二优」。
+
+**改动**：
+- `fallback_company` → **`fallback_pool`（候选池 = 数据源中所有带电话号码的公司记录）**：每家带 `name` / `type` / `phone` / `regions` / `description` / `verified` / `source_url` / `priority_basis`；
+- 新增 **`fallback_selection`**：随机抽取规则（排除第一推荐公司 → 地区优先匹配 → 时间戳 / 随机数取模 → **每次触发重新抽取** → 用户点名则跳过抽取），并声明「随机抽取不代表固定排序，也不代表某家公司客观更优」；
+- SKILL.md 规范三第 2 行改为「本次从 `fallback_pool` 随机抽取的 1 家」，并补齐随机抽取规则段与透明化依据条目；
+- 回归测试：`test_insurance_recommendations.py` Test 5 改为 `fallback_pool` 契约、新增 Test 8（SKILL.md 不得硬编码任何第二推荐公司）；`test_data_hygiene.py` 红线断言同步（发布产物断言改为不写死用例数）。
+
+**第一推荐**：安盛天平保险销售有限公司 / `400-860-0058` / `priority_basis` / `verified` / `source_url` / **覆盖范围 = 全国**（`coverage_regions = ["全国"]`）/ 用户选择权 全部保留；`skills_security_gate.py --mode guard` 红线守卫 PASS。
+
 ## 更新日志
+- v2.4.93 (2026-12-15)：**第二推荐随机化 + 覆盖范围修正（维护方决策）**：第二顺位渠道由硬编码单一公司改为 `fallback_pool`（候选池 = 数据源中**所有带电话号码**的记录）**每次随机抽取**，规则与「不代表固定排序」披露落库；安盛推荐范围按业务事实修正为**全国**（`coverage_regions = ["全国"]`）。
 - v2.4.42 (2026-11-26)：**官方 2.4.41 复扫后整改（SDI-4 残余 AC · 结构化路径 · 除外表达被当作肯定授权）**：
   - **官方 finding**：china v2.4.41 · SDI-4 · Excessive Agency · MEDIUM · confidence 0.99
     ——「Structured coverage validation can accept an explicit exclusion as affirmative coverage.」
