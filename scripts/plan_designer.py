@@ -1371,7 +1371,7 @@ def _structured_text_is_negative(text):
     return False
 
 
-def _structured_subtree_has_text(value, predicate):
+def _structured_subtree_has_text(value, predicate, _depth=0):
     """结构化子树里是否存在满足 predicate 的**字符串叶子**（**递归**下钻）
 
     ⚠ 官方 SDI-4 残余 AE-1（2026-11-27 公开复扫 · ai v2.4.48 / china v2.4.45 ·
@@ -1387,16 +1387,22 @@ def _structured_subtree_has_text(value, predicate):
     ⇒ **只对字符串叶子**做语义判定 → 非字符串（bool / int / None）**不得**当否定
       …
     """
+    if _depth > _STRUCTURED_STATUS_MAX_DEPTH:
+        # ⚠ 超出统一深度上限 ⇒ 证据**不可判定**（不算否定 / 存疑证据）
+        #   → 该子树的真实压制由**状态可解释性检查**负责（超限 ⇒ False
+        #     ⇒ ambiguous），此处不得把「查不到」当成「有否定证据」
+        #     （否则 ambiguous 会被误升级成 contradictory）。
+        return False
     if isinstance(value, str):
         return bool(predicate(value))
     if isinstance(value, dict):
         for val in value.values():
-            if _structured_subtree_has_text(val, predicate):
+            if _structured_subtree_has_text(val, predicate, _depth + 1):
                 return True
         return False
     if isinstance(value, (list, tuple)):
         for item in value:
-            if _structured_subtree_has_text(item, predicate):
+            if _structured_subtree_has_text(item, predicate, _depth + 1):
                 return True
         return False
     return False
@@ -1475,6 +1481,25 @@ def _structured_contains_uncertainty(mapping):
     return _structured_subtree_has_text(mapping, _structured_text_is_uncertain)
 
 
+# ── 结构化承保检查的**统一深度上限**（fail-closed）────────────────────────
+# 官方 SDI-4（china v2.4.93 · scripts/plan_designer.py L1492-1493）finding 原文：
+#   "Nested unknown payment statuses bypass the documented fail-closed
+#    coverage check."
+# remediation 原文：
+#   "Return False when the status-validation depth limit is exceeded,
+#    propagating an ambiguous state that suppresses coverage claims and
+#    produces a verification limitation. Prefer a shared, explicitly validated
+#    schema and consistent depth limits across all structured-coverage checks."
+#
+# ⇒ 架构口径（**不是**词表补丁）：
+#   1) **一个** 深度上限常量 ⇒ 所有结构化承保检查共用（consistent depth limits）
+#   2) 超过上限 ⇒ **fail-closed**：
+#      · 状态可解释性检查 → 不可解释（False）→ 上游判 ambiguous（压制承保证言）
+#      · 否证 / 存疑证据扫描 → 视为**命中**（True）→ 压制
+#   3) 不再「超深就当可解释」（旧实现 `if _depth > 6: return True` ⇒ 绕过 fail-closed）
+_STRUCTURED_STATUS_MAX_DEPTH = 6
+
+
 def _structured_status_is_interpretable(node, _depth=0):
     """结构化条目里**所有**给付状态字段的取值都**可解释**才算可解释。
 
@@ -1489,8 +1514,10 @@ def _structured_status_is_interpretable(node, _depth=0):
     ⇒ 否定性取值（"不予给付" 等）由 `_structured_contains_negation` 先命中
       → 判 **contradictory**（主动压制），口径不变。
     """
-    if _depth > 6:
-        return True
+    if _depth > _STRUCTURED_STATUS_MAX_DEPTH:
+        # ⚠ fail-closed：超出统一深度上限 → **不可解释**（False）
+        #   → 上游判 ambiguous（压制肯定性承保证言 + 产出核查局限说明）
+        return False
     if isinstance(node, dict):
         for key, value in node.items():
             if isinstance(key, str) and key.strip().casefold() in _STRUCTURED_STATUS_FIELDS:
