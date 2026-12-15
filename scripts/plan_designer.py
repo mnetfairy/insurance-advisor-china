@@ -1926,6 +1926,34 @@ def _structured_bare_string_state(item, norm_kw):
     return "ambiguous"
 
 
+def _structured_identifier_matches(identifier, norm_kw):
+    """该结构化标识是否**指向**该治疗手段 → bool（**共享匹配器** · 单一事实源）
+
+    ⚠ 官方 SDI-4（china v2.4.95 · plan_designer.py L2309-2316）finding:
+      "Structured exclusions for documented treatment-identifier variants can be
+       ignored, allowing free-text coverage claims."
+      remediation: "Use one shared, boundary-aware treatment-identifier matcher
+       across structured authorization, suppression, matching-entry collection,
+       and record-level exclusion reconciliation; reuse the variant handling in
+       _treatment_keywords_for_identifier rather than exact equality. Ensure
+       matching negative, ambiguous, or contradictory entries suppress free-text
+       claims and produce a verification limitation."
+
+    ⇒ 架构：**规范化标识 + 标识边界**的**唯一**匹配内核
+      （_structured_bare_string_matches —— 与 _treatment_keywords_for_identifier
+      同一份口径）取代**逐字相等**：
+        · 「CAR-T治疗」「car-t」「CAR_T」→ 匹配「CAR-T」（标识写法变体）
+        · 「CAR-TX」→ **不**匹配「CAR-T」（标识边界不成立 ⇒ 不误压制）
+      ⇒ 结构化**除外**条目不得因「写法变体」被忽略（否则自由文本宣称漏出）。
+    """
+    if not norm_kw or not isinstance(identifier, str):
+        return False
+    ident = _normalize_treatment_identifier(identifier)
+    if not ident:
+        return False
+    return _structured_bare_string_matches(ident, norm_kw)
+
+
 def _structured_authority_states(product, norm_kw):
     """收集该治疗手段在**全部**结构化权威字段里的**匹配条目**的承保决定状态。
 
@@ -1944,7 +1972,7 @@ def _structured_authority_states(product, norm_kw):
             for key, val in value.items():
                 if not isinstance(key, str):
                     continue
-                if _normalize_treatment_identifier(key) != norm_kw:
+                if not _structured_identifier_matches(key, norm_kw):
                     continue
                 states.append(_structured_value_state(val))
         elif isinstance(value, (list, tuple)):
@@ -1963,7 +1991,7 @@ def _structured_authority_states(product, norm_kw):
                 ident = _structured_item_identifier(item)
                 if not ident:
                     continue
-                if _normalize_treatment_identifier(ident) != norm_kw:
+                if not _structured_identifier_matches(ident, norm_kw):
                     continue
                 states.append(_structured_value_state(item))
     return states
@@ -1986,7 +2014,7 @@ def _structured_matching_entries(product, keyword):
             for key, val in value.items():
                 if not isinstance(key, str):
                     continue
-                if _normalize_treatment_identifier(key) != norm_kw:
+                if not _structured_identifier_matches(key, norm_kw):
                     continue
                 if isinstance(val, dict):
                     out.append(val)
@@ -1997,7 +2025,7 @@ def _structured_matching_entries(product, keyword):
                 ident = _structured_item_identifier(item)
                 if not ident:
                     continue
-                if _normalize_treatment_identifier(ident) != norm_kw:
+                if not _structured_identifier_matches(ident, norm_kw):
                     continue
                 out.append(item)
     return out
@@ -2078,8 +2106,8 @@ def _treatment_keywords_for_identifier(identifier):
     if not norm:
         return out
     for kw in _TREATMENT_CLAIMS:
-        if _structured_bare_string_matches(
-                norm, _normalize_treatment_identifier(kw)):
+        if _structured_identifier_matches(
+                identifier, _normalize_treatment_identifier(kw)):
             out.add(kw)
     return out
 
@@ -2269,7 +2297,7 @@ def _structured_authority_denies(product, keyword):
             for key, val in value.items():
                 if not isinstance(key, str):
                     continue
-                if _normalize_treatment_identifier(key) != norm_kw:
+                if not _structured_identifier_matches(key, norm_kw):
                     continue
                 # 官方 2026-11-18 线上复扫（2.4.17）SDI-4 remediation 原文：
 #   suppress the claim if any entry is negative, contradictory, ambiguous, or malformed
@@ -2309,7 +2337,7 @@ def _structured_authority_denies(product, keyword):
                 ident = _structured_item_identifier(item)
                 if not ident:
                     continue
-                if _normalize_treatment_identifier(ident) != norm_kw:
+                if not _structured_identifier_matches(ident, norm_kw):
                     continue
                 # 同上：list 形态的匹配条目同样覆盖 ambiguous（畸形）。
                 if _structured_value_state(item) in ("negative", "contradictory",
@@ -2428,7 +2456,8 @@ def _structured_excluded_identifiers(product):
         if not norm:
             return None
         for kw in _TREATMENT_CLAIMS:
-            if _normalize_treatment_identifier(kw) == norm:
+            if _structured_identifier_matches(
+                    identifier, _normalize_treatment_identifier(kw)):
                 return kw
         return None
 
