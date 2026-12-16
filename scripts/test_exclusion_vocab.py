@@ -781,6 +781,35 @@ def main():
               PD._crx_clause_excludes_ci_category(_cl) is True,
               f"实际 {PD._crx_clause_excludes_ci_category(_cl)!r}")
 
+    # ── ⑧.4b AE-4 补强：三种主体级类别排除词跨字段均必须压制 ──
+    # 官网 finding 点名「不涵盖 / 不覆盖」；同时锁住共享词表已支持的「不纳入」。
+    # 正面证据放在多个权威字段，排除放在另一字段，确保记录级调和不能被肯定词覆盖。
+    for _excluded_clause in ("不涵盖重大疾病保障", "不覆盖重大疾病保障",
+                             "不纳入重大疾病保障"):
+        _cross_field = {
+            "name": "AE4 跨字段类别排除测试险",
+            "highlights": "120种重疾，含轻症保障",
+            "key_benefits": ["重大疾病保险金"],
+            "coverage_description": _excluded_clause,
+        }
+        _cross_state = PD._crx_ci_claim_state(_cross_field)
+        check(f"8.4b AE-4 「{_excluded_clause}」跨字段排除必须被识别",
+              _cross_state.get("excluded") is True,
+              f"实际 {_cross_state!r}")
+        check(f"8.4b AE-4 「{_excluded_clause}」不得被标记为 validated / allowed",
+              _cross_state.get("validated") is False
+              and _cross_state.get("allowed") is False,
+              f"实际 {_cross_state!r}")
+        check(f"8.4b AE-4 「{_excluded_clause}」必须保留非空 unverified limitation",
+              _cross_state.get("unverified") is True
+              and bool(_cross_state.get("limitation")),
+              f"实际 {_cross_state!r}")
+        check(f"8.4b AE-4 「{_excluded_clause}」不得生成肯定重疾卖点",
+              PD._crx_key_benefits(_cross_field, 500000, "standard") == "",
+              f"实际 {PD._crx_key_benefits(_cross_field, 500000, 'standard')!r}")
+        check(f"8.4b AE-4 条款判定「{_excluded_clause}」须命中类别级除外",
+              PD._crx_clause_excludes_ci_category(_excluded_clause) is True)
+
     # ── ⑧.5 源码级结构性守卫（把「类」锁死 · 防止复发）──────────────
     #   单一事实源：否定 / 存疑 / 肯定判定**必须**走既有共享 helper，
     #   **不得**新造独立词表（官方每轮复扫只点「其中一份漏掉的短语」）。

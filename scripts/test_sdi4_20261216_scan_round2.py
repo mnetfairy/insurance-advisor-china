@@ -41,6 +41,27 @@ def test_lowercase_identifier_with_spaced_english_exclusion_is_suppressed():
         assert decision["CAR-T"]["status"] != "allowed", (
             "决定仍判为可宣称：%r" % (decision.get("CAR-T"),))
 
+@pytest.mark.parametrize("text_field", ("key_benefits", "highlights"))
+@pytest.mark.parametrize("structured_status", ("不予给付", "未知值"))
+def test_lowercase_treatment_with_structured_conflict_gets_limitation(
+        text_field, structured_status):
+    """小写治疗标识被压制时，最终方案所需的核实限制不得因大小写而消失。"""
+    product = {
+        "name": "小写 CAR-T 结构化冲突测试险",
+        "treatment_coverage": {
+            "CAR-T": {"covered": True, "payment_status": structured_status}
+        },
+        text_field: (["含car-t治疗费用报销"]
+                     if text_field == "key_benefits" else "含car-t治疗费用报销"),
+    }
+    assert "CAR-T" not in PD._medical_treatment_claims(product), (
+        "结构化矛盾/不可解释状态必须压制肯定治疗宣称")
+    limitation = PD._medical_treatment_unverified_limitation(product)
+    assert limitation and limitation.get("type") == "coverage_limit", (
+        "小写 car-t 被压制后必须同步生成显式核实限制")
+    assert "CAR-T" in limitation.get("reason", ""), (
+        "限制说明必须点明被压制的治疗手段")
+
 
 def test_quality_label_cannot_bypass_raw_period_conflict():
     product = {

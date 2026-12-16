@@ -72,3 +72,48 @@ def test_catalog_rejects_malformed_hash_manifest(tmp_path, monkeypatch):
 
     with pytest.raises(ProductCatalogError, match="SHA-256"):
         load_product_catalog(str(manifest))
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "O_NOFOLLOW"),
+                    reason="当前平台不支持 O_NOFOLLOW")
+def test_catalog_rejects_manifest_symlink(tmp_path, monkeypatch):
+    root = tmp_path / "skill"
+    refs = root / "references"
+    refs.mkdir(parents=True)
+    external = tmp_path / "external-products.json"
+    external.write_text(json.dumps({"products": [{"name": "外部产品"}]}), encoding="utf-8")
+    (refs / "products.json").symlink_to(external)
+    monkeypatch.setattr("product_catalog._TRUSTED_INSTALL_ROOT", str(root))
+
+    with pytest.raises(ProductCatalogError):
+        load_product_catalog(str(refs / "products.json"))
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "O_NOFOLLOW"),
+                    reason="当前平台不支持 O_NOFOLLOW")
+def test_catalog_rejects_symlinked_references_directory(tmp_path, monkeypatch):
+    root = tmp_path / "skill"
+    root.mkdir()
+    external_refs = tmp_path / "external-references"
+    external_refs.mkdir()
+    (external_refs / "products.json").write_text(
+        json.dumps({"products": [{"name": "外部产品"}]}), encoding="utf-8")
+    (root / "references").symlink_to(external_refs, target_is_directory=True)
+    monkeypatch.setattr("product_catalog._TRUSTED_INSTALL_ROOT", str(root))
+
+    with pytest.raises(ProductCatalogError):
+        load_product_catalog(str(root / "references" / "products.json"))
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "O_NOFOLLOW"),
+                    reason="当前平台不支持 O_NOFOLLOW")
+def test_catalog_rejects_symlinked_shard(tmp_path, monkeypatch):
+    monkeypatch.setattr("product_catalog._TRUSTED_INSTALL_ROOT", str(tmp_path))
+    manifest = _write_sharded_catalog(tmp_path)
+    shard_path = tmp_path / "references" / _SHARDS[0]
+    external_shard = tmp_path / "external-shard.json"
+    external_shard.write_bytes(shard_path.read_bytes())
+    shard_path.unlink()
+    shard_path.symlink_to(external_shard)
+
+    with pytest.raises(ProductCatalogError):
+        load_product_catalog(str(manifest))

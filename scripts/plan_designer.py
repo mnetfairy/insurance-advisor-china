@@ -3391,22 +3391,25 @@ def _medical_treatment_unverified_limitation(product):
     text = _medical_fact_text(product)
     if not text:
         return None
+    # ⚠ 与承保/除外判断共用大小写不敏感且保留标识边界的 canonical resolver。
+    #    不再用 `kw in text`：它会漏掉小写 car-t，导致保障被压制却没有限制说明。
+    present_keywords = {kw for kw, _start, _end in _treatment_occurrences(text)}
     denied = [kw for kw in _TREATMENT_CLAIMS
-              if kw in text and _structured_authority_denies(product, kw)]
+              if kw in present_keywords and _structured_authority_denies(product, kw)]
     # ⚠ 官方 SDI-4 残余 AF-4：嵌套结构化条件（payment.conditions / 编码准入 /
 #   医院限制 …）→ 条件无法可靠渲染 → **压制**该治疗手段的肯定宣称，
 #   …
     conditioned = [kw for kw in _TREATMENT_CLAIMS
-                   if kw in text and kw in _structured_condition_keywords(product)]
+                   if kw in present_keywords and kw in _structured_condition_keywords(product)]
     # ⚠ 官方 SDI-4 残余 AF-2：治疗手段只以「介绍 / 咨询」等非承保语境出现
     #   → 未获授权 → 不得宣称，且必须**如实报告限制**。
     informational = [kw for kw in _TREATMENT_CLAIMS
-                     if kw in text and _treatment_informational_only(product, kw)]
+                     if kw in present_keywords and _treatment_informational_only(product, kw)]
     # ⚠ 官方 SDI-4 残余 AG-1：肯定谓词与治疗手段的**主体关系不明确**
 #   …
 #   → 未获授权 → 不得宣称，且必须**如实报告限制**（不得静默）。
     subject_unclear = [kw for kw in _TREATMENT_CLAIMS
-                       if kw in text
+                       if kw in present_keywords
                        and _treatment_subject_binding_unclear(product, kw)]
     if not denied and not conditioned and not informational and not subject_unclear:
         return None
