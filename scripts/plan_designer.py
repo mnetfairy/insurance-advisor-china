@@ -381,6 +381,19 @@ def derive_medical_key_benefits(product, base_benefits, coverage_period=None):
 # …
 _TREATMENT_CLAIMS = ("质子重离子", "CAR-T", "靶向药", "外购药", "特药", "进口药")
 
+# ⚠ 官方 SDI-4（2026-12-16 公开复扫 · ai v2.4.103 / china v2.4.96）remediation 原文：
+#   "Parse leading and trailing exclusion expressions using consistent case and
+#    whitespace normalization before identifier-boundary matching. Replace the
+#    case-sensitive record-level prefilter with the shared treatment resolver…"
+# ⇒ **架构**：自由文本侧治疗手段解析 = **共享 resolver**（唯一事实源）：
+#   ① 大小写不敏感（"car-t" ≡ "CAR-T"）；空白归一化由英文否定词模式承担；
+#   ② **标识边界**判定保持不变（"CAR-TX" 仍不误配 "CAR-T"）；
+#   ③ 记录级**除外**路径与**肯定授权**路径共用同一 resolver
+#      → 两侧口径永远一致（否则「肯定表述覆盖除外证据」）。
+_TREATMENT_CLAIM_PATTERNS = tuple(
+    (kw, re.compile(re.escape(kw), re.IGNORECASE)) for kw in _TREATMENT_CLAIMS
+)
+
 # 否定语境判定（SDI-4 官方 2.4.7 复扫整改 · 2026-11-14）
 #
 # 官方 finding（scanner 2.12.0 · SDI-4 · Excessive Agency · MEDIUM · 置信 0.99）：
@@ -768,18 +781,29 @@ _CLAUSE_BREAKS = "。；！？!?;:\n，,"
 _WHITESPACE_CHARS = " \t\u3000\xa0"
 
 
+def _text_mentions_treatment(text):
+    """文本是否含治疗手段标识（**共享 resolver** · 大小写不敏感）。
+
+    ⚠ 官方 SDI-4（2026-12-16 公开复扫）remediation：记录级除外路径**不得**再用
+      大小写敏感的 "kw in text" 预筛 —— 小写标识（"car-t"）会被整段跳过
+      → 除外证据消失 → 肯定承保证言反压除外证据。
+    """
+    if not text:
+        return False
+    return any(pattern.search(text) for _kw, pattern in _TREATMENT_CLAIM_PATTERNS)
+
+
 def _treatment_occurrences(blob):
     """blob 中每个治疗手段关键词的**全部**出现位置 → [(kw, start, end), ...]"""
     occ = []
     if not blob:
         return occ
-    for kw in _TREATMENT_CLAIMS:
-        i = blob.find(kw)
-        while i != -1:
+    # ⚠ 共享 resolver（大小写不敏感）—— 见 _TREATMENT_CLAIM_PATTERNS
+    for kw, pattern in _TREATMENT_CLAIM_PATTERNS:
+        for m in pattern.finditer(blob):
             if _treatment_occurrence_respects_identifier_boundary(
-                    blob, kw, i, i + len(kw)):
-                occ.append((kw, i, i + len(kw)))
-            i = blob.find(kw, i + 1)
+                    blob, kw, m.start(), m.end()):
+                occ.append((kw, m.start(), m.end()))
     occ.sort(key=lambda o: o[1])
     return occ
 
@@ -904,8 +928,8 @@ def _predicate_tail_after(blob, pos):
         if ch in _WHITESPACE_CHARS:
             i += 1
             continue
-        for kw in _TREATMENT_CLAIMS:
-            if blob.startswith(kw, i):
+        for _kw, _pattern in _TREATMENT_CLAIM_PATTERNS:
+            if _pattern.match(blob, i):
                 return None
         for pt in _PREDICATE_TAILS:
             if blob.startswith(pt, i):
@@ -1531,7 +1555,12 @@ def _structured_status_is_interpretable(node, _depth=0):
             if not _structured_status_is_interpretable(value, _depth + 1):
                 return False
         return True
-    if isinstance(node, list):
+    # ⚠ 官方 SDI-4（2026-12-16 公开复扫 · china v2.4.96）remediation 原文：
+    #   "Traverse tuples alongside lists using isinstance(node, (list, tuple)),
+    #    applying the same shared depth limit and fail-closed behavior."
+    # ⇒ **架构**：容器遍历**同一套**（list / tuple 同权）→ 元组里的给付状态
+    #   不再绕过 fail-closed 校验（否则 tuple 内的未知状态会被判为「可解释」）。
+    if isinstance(node, (list, tuple)):
         return all(_structured_status_is_interpretable(item, _depth + 1)
                    for item in node)
     return True
@@ -2498,7 +2527,7 @@ def _record_exclusion_keywords(product):
     for text in _product_text_leaves(product):
         if not text or not text.strip():
             continue
-        if not any(kw in text for kw in _TREATMENT_CLAIMS):
+        if not _text_mentions_treatment(text):
             continue                      # 不含任何治疗手段 → 跳过（性能）
         occurrences, _spans, bound = _negation_context(text, None)
         for kw, s, e in occurrences:
@@ -2557,10 +2586,10 @@ def _record_flagged_keywords(product, checker):
     for text in _product_text_leaves(product):
         if not text or not text.strip():
             continue
-        if not any(kw in text for kw in _TREATMENT_CLAIMS):
+        if not _text_mentions_treatment(text):
             continue                      # 不含任何治疗手段 → 跳过（性能）
         for clause in _split_clauses(text):
-            if not any(kw in clause for kw in _TREATMENT_CLAIMS):
+            if not _text_mentions_treatment(clause):
                 continue
             if not checker(clause, 0, len(clause)):
                 continue

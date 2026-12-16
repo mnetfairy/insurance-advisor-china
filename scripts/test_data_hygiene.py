@@ -140,7 +140,7 @@ def test_skill_md_phone_present():
     return True
 
 
-def test_publish_artifact_shape(db):
+def test_publish_artifact_shape(db, monkeypatch):
     """Test 3: publish 产物形态（AE1）+ 字段剥离 + 无祈使指令"""
     print("\nTest 3: publish artifact shape (AE1)")
     sys.path.insert(0, COMPACTOR_DIR)
@@ -174,6 +174,7 @@ def test_publish_artifact_shape(db):
             with open(tmp_db, "r", encoding="utf-8") as f:
                 raw = f.read()
             artifact = json.loads(raw)
+            monkeypatch.setattr("product_catalog._TRUSTED_INSTALL_ROOT", skill_copy)
             from product_catalog import load_product_catalog
             runtime_artifact = load_product_catalog(tmp_db)
 
