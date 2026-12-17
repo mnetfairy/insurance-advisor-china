@@ -1795,25 +1795,36 @@ def _structured_bare_string_matches(ident, norm_kw):
         start = idx + 1
 
 
+# 2026-12-17 SDI-4 (china v2.4.101): whitespace-separated exclusions were ignored -> port AI clean-lib whitespace-transparent impl (offsets + identifier boundaries preserved).
 def _strip_trailing_negation(text):
-    """剥离「标识 + 否定词」形态里的**尾部**否定词（只动尾部，中间不动）。
+    """剥离「标识 + 否定词」尾缀；识别空白分隔英文词，保留原文偏移和标识边界。
 
-    🆕 2026-12-06（F20.4 · 与 ai-insurance-advisor 同源修复）：
-    "CAR-T excluded" 若不剥离，规范化后是 "cartexcluded"，
-    ASCII 字母属标识符延续字符 → 标识边界不成立 → 显式除外信号被吞掉。
-
-    ⚠ 边界语义不变：
-      "CAR-T excluded" → "CAR-T"    "CAR-TX除外" → "CAR-TX"（仍不误压制）
+    先以与治疗标识相同的 NFKC/casefold/去空白规则规范化，但同时记录每个
+    规范化字符对应的原文结束位置，确保剥离不会误切中文或连字符标识。
     """
     if not isinstance(text, str) or not text.strip():
         return text
-    low = text.lower()
-    for tok in _STRUCTURED_NEGATION_TOKENS:
-        if not tok or len(tok) < 2:
+    normalized_chars = []
+    original_ends = []
+    for index, char in enumerate(text):
+        folded = unicodedata.normalize("NFKC", char).casefold()
+        for item in folded:
+            if item.isspace():
+                continue
+            if item in "-‐‑‒–—―−﹣_":
+                item = "-"
+            normalized_chars.append(item)
+            original_ends.append(index + 1)
+    normalized = "".join(normalized_chars)
+    for token in _STRUCTURED_NEGATION_TOKENS:
+        token_norm = _normalize_treatment_identifier(token)
+        if len(token_norm) < 2 or not normalized.endswith(token_norm):
             continue
-        if not low.endswith(tok.lower()):
-            continue
-        head = text[: len(text) - len(tok)].rstrip(" \t\u3000:：,，;；-—_、")
+        token_start = len(normalized) - len(token_norm)
+        if token_start <= 0:
+            continue                         # 整串就是否定词，不剥空
+        original_cut = original_ends[token_start - 1]
+        head = text[:original_cut].rstrip(" \t\u3000:：,，;；-—_、")
         if head:
             return head
     return text
@@ -1900,6 +1911,77 @@ def _strip_leading_negation(text):
                 return rest
             return text          # 整串就是否定词 → 不动（与尾部剥离对称）
     return text
+# canonical resolver (official SDI-4 2026-12-17 remediation): one shared variant-aware resolver for structured suppression and record-level reconciliation.
+
+_STRUCTURED_DESCRIPTIVE_SUFFIXES = (
+    "治疗", "疗法", "特药", "药品", "费用",
+)
+
+def _structured_identifier_core(identifier):
+    """结构化标识的**核心**（规范化 + 剥否定词）→ str
+
+    口径（**共享解析器**的第一层）：
+      ① `_normalize_treatment_identifier`（NFKC → 去空白 → 连字符归一 → casefold）
+      ② 剥**前缀式**否定词（`_strip_leading_negation`）
+      ③ 剥**尾部式**否定词（`_strip_trailing_negation`）
+      → "不保CAR-T治疗" → "不保car-t治疗"；"CAR-T excluded" → "car-t"
+    """
+    if not isinstance(identifier, str):
+        return ""
+    return _normalize_treatment_identifier(
+        _strip_trailing_negation(_strip_leading_negation(identifier)))
+
+
+def _structured_treatment_identifier_matches(identifier, norm_kw):
+    """该结构化标识是否**指向**该治疗手段 → bool（**共享解析器** · 单一事实源）
+
+    官方 SDI-4（ai v2.4.88）remediation 原文：
+      "Use one shared, schema-aware treatment-identifier resolver … Recognize
+       supported descriptive suffixes such as "治疗" while preserving identifier
+       boundaries so "CAR-TX" does not match "CAR-T"."
+
+    口径（**三层**）：
+      ① 标识核心（`_structured_identifier_core`：规范化 + 剥否定词）
+      ② **描述性后缀**（受支持白名单）→ 剥掉**尾部**后缀后再比对
+      ③ **标识边界**匹配（`_structured_bare_string_matches(` = canonical 边界内核）
+         · 「CAR-T治疗」**匹配**「CAR-T」（描述性后缀可识别）
+         · 「CAR-TX」**不匹配**「CAR-T」（X 是 ASCII 标识延续字符）
+    """
+    if not norm_kw:
+        return False
+    core = _structured_identifier_core(identifier)
+    if not core:
+        return False
+    for _sfx in _STRUCTURED_DESCRIPTIVE_SUFFIXES:
+        if core.endswith(_sfx) and len(core) > len(_sfx):
+            if _structured_bare_string_matches(core[:-len(_sfx)], norm_kw):
+                return True
+            break
+    return _structured_bare_string_matches(core, norm_kw)
+
+
+def _structured_identifier_decision_state(identifier, value_state, norm_kw):
+    """**标识证据 × 值决定状态**的组合判定 → 决定状态 | None（共享口径）
+
+    · 标识不指向该治疗手段 → None（**不参与**判定）
+    · 标识带**否定**语义（"不保CAR-T治疗"）：
+        - 值是肯定 → **contradictory**（自相矛盾 → 既不授权、也压制）
+        - 值非肯定 → **negative**（压制）
+    · 标识带**存疑**语义（"CAR-T治疗待核实"）→ **ambiguous**（压制）
+    · 否则 → 值决定状态（affirmative / negative / ambiguous）
+
+    ⚠ 与 `_crx_ci_structured_coverage_state` 的**同一套**组合判定口径
+      （否定 / 存疑一律压制肯定宣称 · 不得降级成 ambiguous 后又 fallback 肯定）。
+    """
+    if not _structured_treatment_identifier_matches(identifier, norm_kw):
+        return None
+    state = value_state
+    if _structured_text_is_negative(identifier):
+        state = "contradictory" if state == "affirmative" else "negative"
+    elif _structured_text_is_uncertain(identifier):
+        state = "ambiguous"
+    return state
+
 
 
 def _structured_bare_string_state(item, norm_kw):
@@ -1924,7 +2006,7 @@ def _structured_bare_string_state(item, norm_kw):
         _strip_trailing_negation(_strip_leading_negation(item)))
     if not ident:
         return None
-    if not _structured_bare_string_matches(ident, norm_kw):
+    if not _structured_treatment_identifier_matches(item, norm_kw):
         # ⚠⚠ 官方 SDI-4（2026-12-01 公开复扫 · china v2.4.61 · Excessive Agency ·
         #   MEDIUM · confidence 0.99）finding 原文：
         #     "Structured exclusion handling uses unbounded substring matching
@@ -1955,32 +2037,12 @@ def _structured_bare_string_state(item, norm_kw):
     return "ambiguous"
 
 
+# official SDI-4 2026-12-17: thin wrapper over the single canonical resolver (no per-call-site normalization)
+
 def _structured_identifier_matches(identifier, norm_kw):
-    """该结构化标识是否**指向**该治疗手段 → bool（**共享匹配器** · 单一事实源）
-
-    ⚠ 官方 SDI-4（china v2.4.95 · plan_designer.py L2309-2316）finding:
-      "Structured exclusions for documented treatment-identifier variants can be
-       ignored, allowing free-text coverage claims."
-      remediation: "Use one shared, boundary-aware treatment-identifier matcher
-       across structured authorization, suppression, matching-entry collection,
-       and record-level exclusion reconciliation; reuse the variant handling in
-       _treatment_keywords_for_identifier rather than exact equality. Ensure
-       matching negative, ambiguous, or contradictory entries suppress free-text
-       claims and produce a verification limitation."
-
-    ⇒ 架构：**规范化标识 + 标识边界**的**唯一**匹配内核
-      （_structured_bare_string_matches —— 与 _treatment_keywords_for_identifier
-      同一份口径）取代**逐字相等**：
-        · 「CAR-T治疗」「car-t」「CAR_T」→ 匹配「CAR-T」（标识写法变体）
-        · 「CAR-TX」→ **不**匹配「CAR-T」（标识边界不成立 ⇒ 不误压制）
-      ⇒ 结构化**除外**条目不得因「写法变体」被忽略（否则自由文本宣称漏出）。
-    """
     if not norm_kw or not isinstance(identifier, str):
         return False
-    ident = _normalize_treatment_identifier(identifier)
-    if not ident:
-        return False
-    return _structured_bare_string_matches(ident, norm_kw)
+    return _structured_treatment_identifier_matches(identifier, norm_kw)
 
 
 def _structured_authority_states(product, norm_kw):
@@ -2001,9 +2063,11 @@ def _structured_authority_states(product, norm_kw):
             for key, val in value.items():
                 if not isinstance(key, str):
                     continue
-                if not _structured_identifier_matches(key, norm_kw):
+                state = _structured_identifier_decision_state(
+                    key, _structured_value_state(val), norm_kw)
+                if state is None:
                     continue
-                states.append(_structured_value_state(val))
+                states.append(state)
         elif isinstance(value, (list, tuple)):
             for item in value:
                 if isinstance(item, str):
@@ -2020,9 +2084,11 @@ def _structured_authority_states(product, norm_kw):
                 ident = _structured_item_identifier(item)
                 if not ident:
                     continue
-                if not _structured_identifier_matches(ident, norm_kw):
+                state = _structured_identifier_decision_state(
+                    ident, _structured_value_state(item), norm_kw)
+                if state is None:
                     continue
-                states.append(_structured_value_state(item))
+                states.append(state)
     return states
 
 
@@ -2136,7 +2202,7 @@ def _treatment_keywords_for_identifier(identifier):
         return out
     for kw in _TREATMENT_CLAIMS:
         if _structured_identifier_matches(
-                identifier, _normalize_treatment_identifier(kw)):
+                norm, _normalize_treatment_identifier(kw)):
             out.add(kw)
     return out
 
