@@ -133,3 +133,40 @@ def test_tuple_nested_unknown_payment_status_is_not_interpretable():
     node = {"payment_status": "未知值"}
     assert PD._structured_status_is_interpretable(node) is False
     assert PD._structured_status_is_interpretable((node,)) is False
+
+
+@pytest.mark.parametrize(
+    "structured_field, structured_value",
+    [
+        ("treatment_coverage", {"不保CAR-T治疗": True}),
+        ("coverage_items", [{"treatment": "不保CAR-T治疗", "covered": True}]),
+    ],
+)
+def test_negated_structured_identifier_suppresses_claim_and_reports_limitation(
+        structured_field, structured_value):
+    """标识键本身表达除外时，即使值为 True，也不得输出肯定承保宣称。"""
+    product = {
+        "name": "结构化标识除外测试险",
+        structured_field: structured_value,
+        "key_benefits": ["含CAR-T治疗费用报销"],
+    }
+    states = PD._structured_authority_states(
+        product, PD._normalize_treatment_identifier("CAR-T"))
+    assert any(state in ("negative", "contradictory") for state in states), (
+        "否定标识不得被解释为 affirmative：%r" % (states,))
+    assert PD._structured_authority_denies(product, "CAR-T") is True
+    assert not any("CAR-T" in claim for claim in PD._medical_treatment_claims(product))
+    limitation = PD._medical_treatment_unverified_limitation(product)
+    assert limitation and limitation.get("type") == "coverage_limit"
+    assert "CAR-T" in limitation.get("reason", "")
+
+
+def test_negated_structured_identifier_preserves_identifier_boundary():
+    """CAR-TX 的除外不得误绑定并压制 CAR-T。"""
+    product = {
+        "name": "结构化标识边界测试险",
+        "treatment_coverage": {"不保CAR-TX治疗": True},
+        "key_benefits": ["含CAR-T治疗费用报销"],
+    }
+    assert PD._structured_authority_denies(product, "CAR-T") is False
+    assert any("CAR-T" in claim for claim in PD._medical_treatment_claims(product))

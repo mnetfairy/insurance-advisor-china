@@ -2392,15 +2392,11 @@ def _structured_authority_denies(product, keyword):
             for key, val in value.items():
                 if not isinstance(key, str):
                     continue
-                if not _structured_identifier_matches(key, norm_kw):
-                    continue
-                # 官方 2026-11-18 线上复扫（2.4.17）SDI-4 remediation 原文：
-#   suppress the claim if any entry is negative, contradictory, ambiguous, or malformed
-# → 压制集合必须覆盖 negative / contradictory / ambiguous
-#   …
-# ⚠ 不得因此误伤「一致 affirmative」——affirmative 不在集合里。
-                if _structured_value_state(val) in ("negative", "contradictory",
-                                                  "ambiguous"):
+                # 与授权路径共用「标识语义 × 值状态」解析器；标识自身带除外语义时，
+                # affirmative 值也必须升级为 contradictory/negative 并主动压制。
+                state = _structured_identifier_decision_state(
+                    key, _structured_value_state(val), norm_kw)
+                if state in ("negative", "contradictory", "ambiguous"):
                     return True
                 # ⚠⚠ 官方 SDI-4（2026-12-01 公开复扫 · ai v2.4.59 · Excessive
                 #   Agency · MEDIUM · confidence 0.99）finding 原文：
@@ -2432,11 +2428,11 @@ def _structured_authority_denies(product, keyword):
                 ident = _structured_item_identifier(item)
                 if not ident:
                     continue
-                if not _structured_identifier_matches(ident, norm_kw):
-                    continue
-                # 同上：list 形态的匹配条目同样覆盖 ambiguous（畸形）。
-                if _structured_value_state(item) in ("negative", "contradictory",
-                                                   "ambiguous"):
+                # list/dict 条目同样走授权路径使用的共享解析器，避免值判定
+                # 忽略治疗标识本身携带的否定 / 存疑语义。
+                state = _structured_identifier_decision_state(
+                    ident, _structured_value_state(item), norm_kw)
+                if state in ("negative", "contradictory", "ambiguous"):
                     return True
                 # ⚠ 同上：显式声明「冲突未裁决」→ **必须**压制（与授权路径同口径）
                 if _structured_entry_declares_unresolved(item):

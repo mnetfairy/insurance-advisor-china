@@ -154,6 +154,14 @@ def test_declared_read_paths_cover_manifest_and_every_shard():
     assert len(declared) == len(set(declared))
 
 
+def test_skill_documentation_matches_sixteen_shard_release_shape():
+    with open(SKILL_MD, "r", encoding="utf-8") as stream:
+        skill_text = stream.read()
+    assert "产品库清单及 16 个只读分片" in skill_text
+    assert "产品库清单及其 16 个只读分片" in skill_text
+    assert "8 个只读分片" not in skill_text
+
+
 # ── 2. 受限文件系统下必须能加载目录 ─────────────────────────────────────
 
 
