@@ -262,9 +262,48 @@ FAIL = "[FAIL]"
 results = []
 
 
+# ==================================================================
+# 【2026-12-22】pytest 可见性闸门：让「记录式断言」在 pytest 下真正变红
+# ------------------------------------------------------------------
+# 事故背景（2026-12-18 ~ 12-22 发布链复核）：
+#   本文件的 check() 是**记录式断言** —— 只把结果 append 到 results、**不抛异常**；
+#   各测试函数末尾 `return ok`（返回 bool）。
+#   而 pytest 的规则是：**测试函数返回非 None 只发一条 PytestReturnNotNoneWarning，
+#   绝不判失败** ⇒ 本文件的全部检查对夜间门禁**完全不可见**
+#   （只有异常/崩溃才拦得住；12-18 的 F20.7 就是靠 NameError 崩出来的）。
+#   ⇒ 断言失败可以**静默存活 4 天**（ai 仓 F6，12-18 ~ 12-22，期间发到 v2.4.118）。
+#
+# 修法（**只改「失败如何被看见」，不改「什么算失败」**）：
+#   · 直跑（python3 test_report_language.py / test_audit_remediation.py）：
+#     语义**逐字不变** —— 仍跑完全部检查再汇总（遇错不抛），失败项一条不丢。
+#   · pytest 用例执行期：失败的 check **立即抛 AssertionError**
+#     —— 对应用例判 FAILED，失败信息里带**失败的 check 名字**（可诊断）。
+#   · 为什么不用 conftest hook 读结果列表：模块级结果列表**跨用例累积**
+#     ⇒ 容易把上一个用例的失败误算到下一个；就地抛错天然按用例切分，
+#     且**只要有一条失败整体就红**（fail-closed）。
+# ==================================================================
+def _in_pytest_case():
+    """当前进程是否处于 **pytest 用例执行期**（直跑脚本时恒为 False）。
+
+    · `pytest in sys.modules`：只有 pytest 进程才满足
+      ⇒ 直跑脚本恒为 False
+      （⚠ 子进程会继承 PYTEST_CURRENT_TEST 环境变量，故**不能**只靠环境变量判断）。
+    · `PYTEST_CURRENT_TEST`：pytest 在 setup/call/teardown 三个阶段设置
+      ⇒ 用来区分「收集期」与「用例执行期」。
+    """
+    if "pytest" not in sys.modules:
+        return False
+    return bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
 def check(name, ok, detail=""):
     results.append((name, bool(ok)))
     print(f"  {PASS if ok else FAIL} {name}{(' — ' + detail) if detail else ''}")
+    if not ok and _in_pytest_case():
+        # pytest 环境：断言失败必须让**本用例**变红（fail-closed）
+        raise AssertionError(
+            "断言失败（pytest 可见性闸门 · 2026-12-22）：%s %s%s"
+            % (FAIL, name, (" — %s" % (detail,)) if detail else "")
+        )
     return bool(ok)
 
 
