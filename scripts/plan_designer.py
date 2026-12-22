@@ -6727,6 +6727,71 @@ EXAMPLE_PLAN_INPUT = {
     }
 }
 
+# ── SDI-4 架构级整改（fail-closed · 单一 canonical 参数解析器）──────────────────
+# 背景：同一 issueId(SDI-4) 在本 skill 已复发多次 → 按整改纪律禁止再做「词表/分支」补丁，
+#      改为架构级整改：所有非空输入统一走**单一 canonical 解析器** + **fail-closed**。
+# 契约（与 SKILL.md 文档口径一致）：
+#   1) stdin **完全无输入** → 唯一允许使用示例档案的分支（显式标注「示例数据」）；
+#   2) 有输入（哪怕只给部分字段）→ 必需客户属性缺失一律返回结构化 missing-fields 错误，
+#      绝不用示例档案（35 / 男 / 500000 / 500000 / 示例 coverage_needs）静默补齐。
+REQUIRED_PLAN_INPUT_FIELDS = (
+    "age",
+    "gender",
+    "annual_income",
+    "annual_budget",
+    "coverage_needs",
+)
+
+
+def resolve_plan_input(params, is_demo=False):
+    """canonical 客户参数解析（单一事实来源 · fail-closed）。
+
+    返回 (ok, payload)：
+      · ok=True  → payload = (age, gender, annual_income, annual_budget, coverage_needs)
+      · ok=False → payload = 结构化错误 dict（error / error_code / missing_fields）
+    """
+    if not isinstance(params, dict):
+        return False, {
+            "error": "输入必须是 JSON 对象",
+            "error_code": "invalid_input",
+        }
+    if is_demo:
+        # 显式「无输入演示」分支：示例档案在此**唯一**被允许使用
+        demo = EXAMPLE_PLAN_INPUT
+        return True, (
+            demo["age"],
+            demo["gender"],
+            demo["annual_income"],
+            demo["annual_budget"],
+            demo["coverage_needs"],
+        )
+    missing = [
+        field for field in REQUIRED_PLAN_INPUT_FIELDS
+        if field not in params or params[field] is None
+    ]
+    if missing:
+        return False, {
+            "error": (
+                "缺少必需客户属性：" + "、".join(missing)
+                + "；示例档案仅适用于「无输入」演示，部分输入不会被示例值静默补齐"
+            ),
+            "error_code": "missing_required_fields",
+            "missing_fields": missing,
+            "required_fields": list(REQUIRED_PLAN_INPUT_FIELDS),
+        }
+    coverage_needs = params["coverage_needs"]
+    if not isinstance(coverage_needs, dict):
+        return False, {
+            "error": "coverage_needs 必须是 JSON 对象",
+            "error_code": "invalid_input",
+        }
+    return True, (
+        params["age"],
+        params["gender"],
+        params["annual_income"],
+        params["annual_budget"],
+        coverage_needs,
+    )
 
 def _read_stdin_text():
     """读取 stdin 文本；TTY（无管道输入）返回空串。"""
@@ -6740,27 +6805,29 @@ def _read_stdin_text():
 
 def main():
     raw = _read_stdin_text().strip()
+    is_demo = False
     if not raw:
-        # 未提供输入：明确标注示例数据，不静默把示例档案当作正式结果
+        # 未提供输入：**唯一**允许使用示例档案的显式演示分支（明确标注示例数据）
         sys.stderr.write("⚠️ 未提供输入，以下为示例数据（示例档案，非真实客户数据）：\n")
         sys.stderr.write(json.dumps(EXAMPLE_PLAN_INPUT, ensure_ascii=False, indent=2) + "\n")
         params = EXAMPLE_PLAN_INPUT
+        is_demo = True
     else:
         try:
             params = json.loads(raw)
         except Exception as e:
             print(json.dumps({"error": str(e)}, ensure_ascii=False))
             return 1
-    if not isinstance(params, dict):
-        print(json.dumps({"error": "输入必须是 JSON 对象"}, ensure_ascii=False))
+    # 🆕 2026-12-22 SDI-4 架构级整改：单一 canonical 解析器 + fail-closed
+    #    非空输入缺字段 → 结构化 missing-fields 错误；示例档案不再静默兜底
+    ok, payload = resolve_plan_input(params, is_demo=is_demo)
+    if not ok:
+        print(json.dumps(payload, ensure_ascii=False))
         return 1
+    age, gender, annual_income, annual_budget, coverage_needs = payload
     try:
         plans = generate_all_plans(
-            params.get("age", 35),
-            params.get("gender", "男"),
-            params.get("annual_income", 500000),
-            params.get("annual_budget", 500000),
-            params.get("coverage_needs", {})
+            age, gender, annual_income, annual_budget, coverage_needs
         )
     except Exception as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))

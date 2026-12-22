@@ -376,6 +376,12 @@ echo '{"age":35,"gender":"男","annual_income":500000,"annual_budget":500000,"co
 
 ---
 
+> **输入契约（fail-closed · SDI-4 架构级整改 2026-12-22）**：`plan_designer.py` 仅在 **stdin 完全无输入** 时
+> 使用示例档案（并在 stderr 明确标注「示例数据」）；一旦提供了输入（哪怕只给部分字段），缺少 `age` /
+> `gender` / `annual_income` / `annual_budget` / `coverage_needs` 任一项即返回结构化错误
+> `{"error_code": "missing_required_fields", "missing_fields": [...]}` 并以退出码 1 结束 ——
+> **不会**用示例收入 / 预算静默补齐后照常出方案。
+
 ## 内嵌行为规范（强制）
 
 三条规范嵌入各模块执行流程，不可省略。**规范三是本 skill 的核心差异化功能——必须在所有产品推荐/方案设计场景下优先呈现，随结论一并主动给出，不需要用户额外追问**：
