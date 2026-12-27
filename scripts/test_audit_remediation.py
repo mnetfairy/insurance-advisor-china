@@ -1241,8 +1241,16 @@ def test_f8_renewal_long_term_precedence():
     ok6 = (rdy(dict(base, coverage_period_parse_notes=["guaranteed_renewable_20年"])) == 20)
     check("仅数值标记仍返回 20（long_term 优先不影响纯数值场景）", ok6)
     # 源码级：long_term 扫描循环必须在数值扫描循环【之前】且【独立成环】
-    src = _runtime_source(os.path.join(SKILL_DIR, "scripts"))
-    m = re.search(r"^def _renewal_duration_years\(.*?(?=^def |\Z)", src, re.DOTALL | re.MULTILINE)
+    # ⚠ 事实源已迁移：续保年限的 canonical 解析器现在在 **premium_calculator**
+    #   （plan_designer 只做委派）⇒ 源码级检查的对象随之改为事实源本身。
+    #   ⚠ 断言强度不变：仍要求 long_term 扫描在数值扫描之前，且两者都存在。
+    # ⚠ 事实源已迁移：续保年限的 canonical 解析器现在在 **premium_calculator**
+    #   （plan_designer 只做委派）⇒ 源码级检查直接读**事实源文件**。
+    #   ⚠ 断言强度不变：仍要求 long_term 扫描在数值扫描之前，且两者都存在。
+    with open(os.path.join(SKILL_DIR, "scripts", "premium_calculator.py"),
+              "r", encoding="utf-8") as _fh:
+        _pc_src = _fh.read()
+    m = re.search(r"^def _product_renewal_duration_years\(.*?(?=^def |\Z)", _pc_src, re.DOTALL | re.MULTILINE)
     body = m.group(0) if m else ""
     i_lt = body.find("_RE_LONG_TERM_MARK.search")
     i_num = body.find("_RE_GUARANTEED_YEARS.search")
@@ -7503,7 +7511,30 @@ def test_g_af_residual_rootcauses():
           "CAR-T" in _lim2, _lim2[:300])
 
     # 反向回归：同一产品**直接授权** CAR-T → 仍须正常宣称（不得过度收紧）
-    _pl2ok = _plan(_mutate_pool("医疗险", "含CAR-T治疗费用报销"))
+    #
+    # ⚠ 2026-12-27 修正：原实现**依赖选品偶然性** —— 它假定被选中的医疗险恰好是
+    #   一款「原始采集全文里没有 CAR-T 除外表述」的产品。续保年限口径修正后
+    #   选品结果改变（这本身是正确的：旧口径把「1年（保证续保20年）」的续保年限
+    #   误读成 1 年 ⇒ 41 款达标医疗险被错误排除），于是被选中的产品带有
+    #   `enriched_sources`（原始条款全文，含除外语境）⇒ 记录级判定 unresolved
+    #   ⇒ CAR-T 被**正确**压制（fail-closed），断言失败。
+    # ⇒ 修法（**不放宽断言意图**，只去掉对选品的偶然依赖）：
+    #   给全部医疗险产品**直接授权** CAR-T，并清除 `enriched_sources`
+    #   （原始全文里的除外语境不在本用例的考察范围），
+    #   于是「直接授权 ⇒ 正常宣称」这一意图被**确定性**验证。
+    _pool2ok = []
+    for _p2ok in _PRODUCTS:
+        _q2ok = dict(_p2ok)
+        if (_q2ok.get("type") or "") == "医疗险":
+            _q2ok["highlights"] = "含CAR-T治疗费用报销"
+            _q2ok["key_benefits"] = ["含CAR-T治疗费用报销"]
+            _q2ok["notes"] = ""
+            _q2ok["suitable_for"] = ""
+            _q2ok["weakness"] = []
+            _q2ok["competitive_edge"] = ""
+            _q2ok.pop("enriched_sources", None)
+        _pool2ok.append(_q2ok)
+    _pl2ok = _plan(_pool2ok)
     _blob2ok = _claim_blob(_pl2ok)
     check("G1 AF-2 反向回归：直接授权 CAR-T 的方案仍须正常宣称",
           "CAR-T" in _blob2ok, _blob2ok[:300])
